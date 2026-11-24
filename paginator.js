@@ -1183,7 +1183,8 @@ class View {
         if (this.#column) this.columnize(layout)
         else this.scrolled(layout)
     }
-    scrolled({ width, height, marginTop, marginRight, marginBottom, marginLeft, gap, columnWidth }) {
+    scrolled({ width, height, marginTop, marginRight, marginBottom, marginLeft, gap, columnWidth,
+        chromeTop = 0, chromeBottom = 0 }) {
         const vertical = this.#vertical
         const doc = this.document
         this.#removeSpacers()
@@ -1196,18 +1197,24 @@ class View {
             'width': 'auto',
         })
         const availableWidth = Math.trunc(width - marginLeft - marginRight)
-        const availableHeight = Math.trunc(height - marginTop - marginBottom)
+        // `chromeTop`/`chromeBottom` only apply to a vertical strip, whose
+        // padding they extend.
+        const availableHeight = Math.trunc(height - marginTop - marginBottom
+            - (vertical ? chromeTop + chromeBottom : 0))
         const sidePaddingLeft = marginLeft / 2 + gap / 2
         const sidePaddingRight = marginRight / 2 + gap / 2
+        // `chromeTop`/`chromeBottom` are extra top/bottom padding for a vertical
+        // book that keeps a horizontal page header/footer band. They are added
+        // to the padding only, never to the gap the two margins derive.
         setStyles(doc.documentElement, {
             // The strip scrolls along a vertical section's block axis, so its
             // side margins can only show before its first and after its last line.
             'padding': vertical
-                ? `${marginTop * 1.5}px ${marginRight}px ${marginBottom * 1.5}px ${marginLeft}px`
+                ? `${marginTop * 1.5 + chromeTop}px ${marginRight}px ${marginBottom * 1.5 + chromeBottom}px ${marginLeft}px`
                 : `0px ${sidePaddingRight}px 0px ${sidePaddingLeft}px`,
-            '--page-margin-top': `${vertical ? marginTop * 1.5 : marginTop}px`,
+            '--page-margin-top': `${vertical ? marginTop * 1.5 + chromeTop : marginTop}px`,
             '--page-margin-right': `${vertical ? marginRight : sidePaddingRight}px`,
-            '--page-margin-bottom': `${vertical ? marginBottom * 1.5 : marginBottom}px`,
+            '--page-margin-bottom': `${vertical ? marginBottom * 1.5 + chromeBottom : marginBottom}px`,
             '--page-margin-left': `${vertical ? marginLeft : sidePaddingLeft}px`,
             '--full-width': `${Math.trunc(width)}`,
             '--full-height': `${Math.trunc(height)}`,
@@ -1251,7 +1258,8 @@ class View {
         this.#directionStyle.textContent =
             `body > *:not([dir]) { direction: ${this.#docDirection}; }`
     }
-    columnize({ width, height, marginTop, marginRight, marginBottom, marginLeft, gap, columnWidth, columnCount, columnGap }) {
+    columnize({ width, height, marginTop, marginRight, marginBottom, marginLeft, gap, columnWidth, columnCount, columnGap,
+        chromeTop = 0, chromeBottom = 0 }) {
         const vertical = this.#vertical
         this.#size = this.#pagesDown ? height : width
         this.#columnCount = columnCount || 1
@@ -1296,15 +1304,16 @@ class View {
             ? Math.trunc(width - marginLeft / 2 - marginRight / 2 - gap)
             : horizontalAvailableWidth
         const availableHeight = vertical
-            ? Math.trunc(height / this.#columnCount - marginTop * 1.5 - marginBottom * 1.5)
+            ? Math.trunc(height / this.#columnCount - marginTop * 1.5 - marginBottom * 1.5
+                - chromeTop - chromeBottom)
             : Math.trunc(height - marginTop - marginBottom)
         setStyles(doc.documentElement, {
             'padding': vertical
-                ? `${marginTop * 1.5}px ${marginRight}px ${marginBottom * 1.5}px ${marginLeft}px`
+                ? `${marginTop * 1.5 + chromeTop}px ${marginRight}px ${marginBottom * 1.5 + chromeBottom}px ${marginLeft}px`
                 : `${marginTop}px ${sidePaddingRight}px ${marginBottom}px ${sidePaddingLeft}px`,
-            '--page-margin-top': `${vertical ? marginTop * 1.5 : marginTop}px`,
+            '--page-margin-top': `${vertical ? marginTop * 1.5 + chromeTop : marginTop}px`,
             '--page-margin-right': `${vertical ? marginRight : sidePaddingRight}px`,
-            '--page-margin-bottom': `${vertical ? marginBottom * 1.5 : marginBottom}px`,
+            '--page-margin-bottom': `${vertical ? marginBottom * 1.5 + chromeBottom : marginBottom}px`,
             '--page-margin-left': `${vertical ? marginLeft : sidePaddingLeft}px`,
             '--full-width': `${vertical ? availableWidth : pageWidth}`,
             '--full-height': `${vertical ? pageHeight : availableHeight}`,
@@ -2092,6 +2101,7 @@ export const getColumnGapHostTracks = ({ columnGap, marginLeft, marginRight, hos
 export class Paginator extends HTMLElement {
     static observedAttributes = [
         'flow', 'gap', 'column-gap', 'margin-top', 'margin-bottom', 'margin-left', 'margin-right',
+        'chrome-top', 'chrome-bottom',
         'max-inline-size', 'max-block-size', 'max-column-count',
         'no-preload', 'no-background', 'no-continuous-scroll',
     ]
@@ -2593,6 +2603,8 @@ export class Paginator extends HTMLElement {
             case 'margin-bottom':
             case 'margin-left':
             case 'margin-right':
+            case 'chrome-top':
+            case 'chrome-bottom':
             case 'max-block-size':
             case 'max-column-count':
                 this.#top.style.setProperty('--_' + name, value)
@@ -3028,6 +3040,12 @@ export class Paginator extends HTMLElement {
         const marginRight = parseFloat(style.getPropertyValue('--_margin-right'))
         const marginBottom = parseFloat(style.getPropertyValue('--_margin-bottom'))
         const marginLeft = parseFloat(style.getPropertyValue('--_margin-left'))
+        // Extra top/bottom room a vertical book keeps for a horizontal page
+        // header/footer band. Deliberately separate from the margins: the
+        // vertical column gap is derived from those two, so folding the band
+        // into them would widen every column gap as the band grows.
+        const chromeTop = parseFloat(style.getPropertyValue('--_chrome-top')) || 0
+        const chromeBottom = parseFloat(style.getPropertyValue('--_chrome-bottom')) || 0
         this.#marginTop = marginTop
         this.#marginBottom = marginBottom
         this.#marginRight = marginRight
@@ -3108,13 +3126,13 @@ export class Paginator extends HTMLElement {
             this.columnCount = 1
             this.#replaceBackground()
 
-            const layout = { width, height, flow, marginTop, marginRight, marginBottom, marginLeft, gap, columnWidth, columnCount: 1, rtl: this.#rtl }
+            const layout = { width, height, flow, marginTop, marginRight, marginBottom, marginLeft, gap, columnWidth, columnCount: 1, rtl: this.#rtl, chromeTop, chromeBottom }
             this.#lastLayout = layout
             return layout
         }
 
         const columnWidth = vertical
-            ? (size / divisor - marginTop * 1.5 - marginBottom * 1.5)
+            ? (size / divisor - marginTop * 1.5 - marginBottom * 1.5 - chromeTop - chromeBottom)
             : (size / divisor - gap - marginRight / 2 - marginLeft / 2)
         // `dir` mirrors the horizontal scroll coordinates (negative scrollLeft
         // for RTL). Vertical books page along scrollTop, which never flips, so
@@ -3143,7 +3161,7 @@ export class Paginator extends HTMLElement {
         this.#header.replaceChildren(...heads)
         this.#footer.replaceChildren(...feet)
 
-        const layout = { width, height, marginTop, marginRight, marginBottom, marginLeft, gap, columnWidth, columnCount: divisor, columnGap, rtl: this.#rtl, across }
+        const layout = { width, height, marginTop, marginRight, marginBottom, marginLeft, gap, columnWidth, columnCount: divisor, columnGap, rtl: this.#rtl, across, chromeTop, chromeBottom }
         this.#lastLayout = layout
         return layout
     }
