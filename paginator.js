@@ -1276,7 +1276,14 @@ class View {
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
             'column-width': `${columnWidthHint}px`,
-            'column-gap': vertical ? `${(marginTop + marginBottom) * 1.5}px` : `${horizontalColumnGap}px`,
+            // The chrome bands were subtracted from the column width above, so
+            // they have to be handed back through the gap: the multi-column
+            // engine advances by width + gap, while the paginator steps by the
+            // full page tile. Without them each vertical page is short by
+            // chromeTop + chromeBottom and the text drifts up on every turn.
+            'column-gap': vertical
+                ? `${(marginTop + marginBottom) * 1.5 + chromeTop + chromeBottom}px`
+                : `${horizontalColumnGap}px`,
             'column-fill': 'auto',
             ...(vertical
                 ? { 'width': `${width}px` }
@@ -3041,9 +3048,11 @@ export class Paginator extends HTMLElement {
         const marginBottom = parseFloat(style.getPropertyValue('--_margin-bottom'))
         const marginLeft = parseFloat(style.getPropertyValue('--_margin-left'))
         // Extra top/bottom room a vertical book keeps for a horizontal page
-        // header/footer band. Deliberately separate from the margins: the
-        // vertical column gap is derived from those two, so folding the band
-        // into them would widen every column gap as the band grows.
+        // header/footer band. Deliberately separate from the margins: the band
+        // is cut from each column's width, then given back through the vertical
+        // column gap so that width + gap still equals the page tile the
+        // paginator steps by. Folding it into the margins instead would change
+        // the 1.5x-scaled page margins the renderer already accounts for.
         const chromeTop = parseFloat(style.getPropertyValue('--_chrome-top')) || 0
         const chromeBottom = parseFloat(style.getPropertyValue('--_chrome-bottom')) || 0
         this.#marginTop = marginTop
